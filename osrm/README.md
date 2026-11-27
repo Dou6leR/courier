@@ -4,28 +4,32 @@ Public demo server `router.project-osrm.org` rate-limits requests to roughly
 1 req/sec per IP — during a demo with auto-drive that triggers HTTP 429 almost
 immediately. Run OSRM locally to remove the limit.
 
-## One-time preparation
+## Automatic setup via root Docker Compose
 
-Download an OSM PBF that covers Lviv (Ukraine extract is the simplest choice):
+From the repository root, `docker compose up -d --build` (and `docker-compose.dev.yml`) automatically runs the `osrm` container, which downloads `lviv_oblast-latest.osm.pbf` (~71 MB, resumable) and builds the MLD graph into `osrm/data/` on first start, then launches `osrm-routed` on `http://localhost:5001` (and `/osrm` via the frontend proxy).
+
+## Standalone manual preparation (optional)
+
+Download an OSM PBF that covers Lviv (Lviv Oblast extract is ~71 MB):
 
 ```bash
 cd osrm
 mkdir -p data
-curl -L https://download.geofabrik.de/europe/ukraine-latest.osm.pbf \
-     -o data/ukraine-latest.osm.pbf
+curl -L https://download.openstreetmap.fr/extracts/europe/ukraine/lviv_oblast-latest.osm.pbf \
+     -o data/lviv_oblast-latest.osm.pbf
 ```
 
 Extract + contract the graph for the MLD (multi-level Dijkstra) algorithm:
 
 ```bash
 docker run --rm -v "$PWD/data:/data" ghcr.io/project-osrm/osrm-backend \
-  osrm-extract -p /opt/car.lua /data/ukraine-latest.osm.pbf
+  osrm-extract -p /opt/car.lua /data/lviv_oblast-latest.osm.pbf
 
 docker run --rm -v "$PWD/data:/data" ghcr.io/project-osrm/osrm-backend \
-  osrm-partition /data/ukraine-latest.osrm
+  osrm-partition /data/lviv_oblast-latest.osrm
 
 docker run --rm -v "$PWD/data:/data" ghcr.io/project-osrm/osrm-backend \
-  osrm-customize /data/ukraine-latest.osrm
+  osrm-customize /data/lviv_oblast-latest.osrm
 ```
 
 This takes a few minutes the first time and produces the `*.osrm*` files under
@@ -34,16 +38,18 @@ needed but is left in place for re-processing.
 
 ## Run the server
 
+From the repository root:
+
 ```bash
-docker compose up -d
+docker compose up -d osrm
 ```
 
-OSRM now listens on `http://localhost:5000`.
+OSRM now listens on `http://127.0.0.1:5001` (and `/osrm` via the frontend proxy).
 
 Quick sanity check:
 
 ```bash
-curl "http://localhost:5000/route/v1/driving/24.0297,49.8397;24.0353,49.8360?overview=full&geometries=geojson"
+curl "http://localhost:5001/route/v1/driving/24.0297,49.8397;24.0353,49.8360?overview=full&geometries=geojson"
 ```
 
 ## Point the frontend at it

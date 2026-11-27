@@ -1,0 +1,23 @@
+services:
+  backend:
+    environment:
+      UVICORN_RELOAD: "true"
+      APP_CONFIG__DEBUG_CLOCK_ENABLED: "true"
+    volumes:
+      - ./backend:/app
+      - /app/.venv
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    ports: !override
+      - "${FRONTEND_DEV_PORT:-5174}:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+      VITE_OSRM_URL: ${VITE_OSRM_URL:-/osrm}
+      VITE_PROXY_TARGET: http://backend:8000
+      VITE_OSRM_PROXY_TARGET: http://osrm:5000

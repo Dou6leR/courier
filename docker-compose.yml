@@ -1,0 +1,92 @@
+name: courier
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-courier}
+    ports:
+      - "${DB_PORT:-5434}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-courier}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_CONFIG__DB__URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-courier}
+      APP_CONFIG__DB__ECHO: ${DB_ECHO:-false}
+      APP_CONFIG__AUTH__SECRET_KEY: ${APP_CONFIG__AUTH__SECRET_KEY:-dev-secret-change-me-please-use-long-random-string}
+      APP_CONFIG__AUTH__COOKIE_SECURE: ${APP_CONFIG__AUTH__COOKIE_SECURE:-false}
+      APP_CONFIG__CORS__ORIGINS: ${APP_CONFIG__CORS__ORIGINS:-["http://localhost:3001","http://localhost:5174","http://localhost:5173"]}
+      APP_CONFIG__DEBUG_CLOCK_ENABLED: ${DEBUG_CLOCK_ENABLED:-false}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+    ports:
+      - "${BACKEND_PORT:-8001}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+        VITE_OSRM_URL: ${VITE_OSRM_URL:-/osrm}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3001}:80"
+
+  osrm:
+    build:
+      context: ./osrm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OSRM_PORT:-5001}:5000"
+    volumes:
+      - ./osrm/data:/data
+    command: osrm-routed --algorithm mld /data/lviv_oblast-latest.osrm
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://127.0.0.1:5000/route/v1/driving/24.0297,49.8397;24.0353,49.8360' >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@courier.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5051}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+
+volumes:
+  postgres_data:
+  pgadmin_data:
