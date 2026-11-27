@@ -38,9 +38,9 @@ PICKUP_WINDOW_HOURS = 2
 
 
 def calculate_price(weight: float, volume: float) -> float:
-    return round(
-        PRICE_BASE + weight * PRICE_PER_KG + volume * PRICE_PER_M3 + SERVICE_FEE, 2
-    )
+    weight_cost = round(float(weight) * PRICE_PER_KG, 2)
+    volume_cost = round(round(float(volume), 3) * PRICE_PER_M3, 2)
+    return round(PRICE_BASE + weight_cost + volume_cost + SERVICE_FEE, 2)
 
 
 def _order_load_options():
@@ -168,7 +168,7 @@ class OrderService:
         cp_user = await session.scalar(
             select(User).where(User.phone == dto.counterparty_phone)
         )
-        if cp_user is None or cp_user.id == current_user_id:
+        if cp_user is None or not cp_user.is_active or cp_user.id == current_user_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Користувача з таким телефоном не зареєстровано",
@@ -253,6 +253,11 @@ class OrderService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Підтвердити замовлення має інша сторона",
             )
+        if order.status != OrderStatus.PENDING:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Підтвердити можна лише замовлення в очікуванні",
+            )
         if order.is_confirmed:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -292,7 +297,8 @@ class OrderService:
         from api.v1.orders.services.assignment_service import AssignmentService
 
         try:
-            await AssignmentService.try_assign(session, order.id)
+            async with session.begin_nested():
+                await AssignmentService.try_assign(session, order.id)
         except Exception:  # noqa: BLE001
             import logging
 

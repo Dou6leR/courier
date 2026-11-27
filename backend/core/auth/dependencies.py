@@ -5,6 +5,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth.jwt import ACCESS, decode_token
+from core.auth.roles import resolve_user_roles
 from core.enums import UserRole
 from core.helpers.db_helper import db_helper
 from core.models.user import User
@@ -35,7 +36,14 @@ async def get_current_user(
     payload: Annotated[dict[str, Any], Depends(get_current_token_payload)],
     session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ) -> User:
-    user_id = int(payload["sub"])
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token subject",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     user = await session.get(User, user_id)
     if user is None:
         raise HTTPException(
@@ -51,18 +59,19 @@ async def get_current_user(
 
 
 def require_roles(*roles: UserRole):
-    """Allow request if the user has at least one of the listed roles."""
-    allowed = {r.value for r in roles}
+    """Allow request if the active user currently has at least one of the listed roles."""
+    allowed = set(roles)
 
-    def _checker(
-        payload: Annotated[dict[str, Any], Depends(get_current_token_payload)],
-    ) -> dict[str, Any]:
-        token_roles = set(payload.get("roles") or [])
-        if not (token_roles & allowed):
+    async def _checker(
+        user: Annotated[User, Depends(get_current_user)],
+        session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+    ) -> User:
+        user_roles = set(await resolve_user_roles(session, user.id))
+        if not (user_roles & allowed):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient role",
             )
-        return payload
+        return user
 
     return _checker

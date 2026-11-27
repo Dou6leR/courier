@@ -9,9 +9,9 @@ from sqlalchemy.orm import selectinload
 
 from api.v1.couriers.services.route_planner_service import (
     ACTIVE_STATUSES,
-    AVERAGE_SPEED_KMH,
-    DETOUR_FACTOR,
     LVIV_TZ,
+    compute_stop_etas,
+    find_violating_order_ids,
     plan_base_time,
 )
 from core.models.cargo import Cargo
@@ -30,12 +30,13 @@ from core.routing import (
 
 logger = logging.getLogger(__name__)
 
-
-def _km_to_timedelta(km: float) -> timedelta:
-    return timedelta(hours=(km * DETOUR_FACTOR) / AVERAGE_SPEED_KMH)
-
-
 MAX_CAPACITY_FACTOR = 2.0
+WEIGHT_LOAD = 0.5
+WEIGHT_ETA = 0.4
+WEIGHT_RATING = 0.1
+ETA_SCALE_MINUTES = 60.0
+MAX_RATING = 5.0
+NEUTRAL_UNRATED_RATING = 4.0
 
 
 class AssignmentService:
@@ -139,7 +140,6 @@ class AssignmentService:
                 continue
             stops, segments = sim
 
-            # Build window map for every active order on that day + the new one.
             windows: dict[int, tuple[datetime, datetime]] = {
                 order.id: (window_from, window_to)
             }
@@ -149,12 +149,11 @@ class AssignmentService:
                     o.logistics.requested_pickup_to,
                 )
 
-            etas = cls._compute_etas_with_wait(base_time, stops, segments, windows)
-
-            if not cls._check_windows(stops, etas, windows):
+            stop_etas = compute_stop_etas(base_time, stops, segments, windows)
+            if find_violating_order_ids(stop_etas, windows):
                 continue
 
-            new_delivery_eta = cls._delivery_eta(stops, etas, order.id)
+            new_delivery_eta = cls._delivery_eta(stop_etas, order.id)
             if new_delivery_eta is None:
                 continue
             active_load = loads.get(courier.user_id, 0)
@@ -178,12 +177,15 @@ class AssignmentService:
         if not feasible:
             return None
 
-        feasible.sort(key=lambda t: (t[3], t[1], -t[2]))
-        best_id = feasible[0][0]
+        ranked = cls._rank_candidates(feasible)
+        best_id = ranked[0][3]
+
+        await session.scalar(
+            select(Courier).where(Courier.user_id == best_id).with_for_update()
+        )
 
         order.logistics.courier_id = best_id
         order.status = OrderStatus.ASSIGNED
-
         await session.flush()
 
         from api.v1.couriers.services.route_planner_service import (
@@ -191,6 +193,8 @@ class AssignmentService:
         )
 
         await RoutePlannerService.rebuild(session, best_id, plan_date, reassign=False)
+        if order.status != OrderStatus.ASSIGNED:
+            return None
         return best_id
 
     # ---------- helpers ----------
@@ -209,6 +213,7 @@ class AssignmentService:
                     OrderLogistics.delivery_address
                 ),
             )
+            .with_for_update(of=Order)
         )
 
     @classmethod
@@ -224,16 +229,7 @@ class AssignmentService:
                 Transport.max_weight >= cargo.weight,
                 Transport.max_volume >= cargo.volume,
             )
-            .options(
-                selectinload(Courier.transport),
-                selectinload(Courier.orders).selectinload(Order.cargo),
-                selectinload(Courier.orders)
-                .selectinload(Order.logistics)
-                .selectinload(OrderLogistics.pickup_address),
-                selectinload(Courier.orders)
-                .selectinload(Order.logistics)
-                .selectinload(OrderLogistics.delivery_address),
-            )
+            .options(selectinload(Courier.transport))
             .order_by(Courier.user_id)
         )
         return list((await session.scalars(stmt)).all())
@@ -245,7 +241,6 @@ class AssignmentService:
         day_orders: list[Order],
         new_pair: OrderPair,
     ) -> tuple[list[RouteStop], list[float]] | None:
-
         pairs: list[OrderPair] = []
         pending: list[RouteStop] = []
         initial_w = 0.0
@@ -309,48 +304,36 @@ class AssignmentService:
         return result.stops, result.segment_distances_km
 
     @staticmethod
-    def _compute_etas_with_wait(
-        base_time: datetime,
-        stops: list[RouteStop],
-        segments: list[float],
-        windows: dict[int, tuple[datetime, datetime]],
-    ) -> list[datetime]:
-
-        etas: list[datetime] = []
-        current = base_time
-        for stop, seg in zip(stops, segments, strict=True):
-            current = current + _km_to_timedelta(seg)
-            if stop.type == "pickup":
-                win = windows.get(stop.order_id)
-                if win is not None and current < win[0]:
-                    current = win[0]
-            etas.append(current)
-        return etas
+    def _rank_candidates(
+        feasible: list[tuple[int, datetime, float, float]],
+    ) -> list[tuple[float, datetime, float, int]]:
+        """Rank feasible couriers by weighted load, ETA, and rating score (lower is better)."""
+        min_load = min(t[3] for t in feasible)
+        min_eta = min(t[1] for t in feasible)
+        scored: list[tuple[float, datetime, float, int]] = []
+        for courier_id, eta, rating, effective_load in feasible:
+            load_term = effective_load - min_load
+            eta_term = (eta - min_eta).total_seconds() / 60.0 / ETA_SCALE_MINUTES
+            effective_rating = rating if rating > 0 else NEUTRAL_UNRATED_RATING
+            effective_rating = min(MAX_RATING, max(0.0, effective_rating))
+            rating_penalty = (MAX_RATING - effective_rating) / MAX_RATING
+            score = (
+                WEIGHT_LOAD * load_term
+                + WEIGHT_ETA * eta_term
+                + WEIGHT_RATING * rating_penalty
+            )
+            scored.append((score, eta, -effective_rating, courier_id))
+        scored.sort()
+        return scored
 
     @staticmethod
     def _delivery_eta(
-        stops: list[RouteStop], etas: list[datetime], order_id: int
+        stop_etas: list[tuple[RouteStop, datetime]], order_id: int
     ) -> datetime | None:
-        for s, eta in zip(stops, etas, strict=True):
+        for s, eta in stop_etas:
             if s.order_id == order_id and s.type == "delivery":
                 return eta
         return None
-
-    @staticmethod
-    def _check_windows(
-        stops: list[RouteStop],
-        etas: list[datetime],
-        windows: dict[int, tuple[datetime, datetime]],
-    ) -> bool:
-
-        for s, eta in zip(stops, etas, strict=True):
-            win = windows.get(s.order_id)
-            if win is None:
-                continue
-            wfrom, wto = win
-            if not (wfrom <= eta <= wto):
-                return False
-        return True
 
 
 def _has_coords(addr) -> bool:

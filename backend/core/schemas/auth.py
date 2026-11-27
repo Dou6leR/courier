@@ -28,6 +28,13 @@ class _RegisterBase(BaseModel):
             raise ValueError("Телефон має бути у форматі +380XXXXXXXXX")
         return v
 
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, v: str) -> str:
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Пароль не повинен перевищувати 72 байти")
+        return v
+
 
 class ClientRegisterIn(_RegisterBase):
     pass

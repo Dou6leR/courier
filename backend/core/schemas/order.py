@@ -1,12 +1,15 @@
+import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.models.enums import OrderStatus, PaymentMethod
 from core.schemas.payment import PaymentOut
 from core.schemas.review import ReviewOut
 from core.schemas.transport import TransportOut
+
+_PHONE_RE = re.compile(r"^\+380\d{9}$")
 
 
 class AddressIn(BaseModel):
@@ -45,14 +48,28 @@ class CourierBrief(BaseModel):
 
 class OrderCreateIn(BaseModel):
     my_role: Literal["sender", "recipient"]
-    counterparty_phone: str = Field(min_length=3, max_length=32)
-    weight: float = Field(gt=0)
-    volume: float = Field(gt=0)
+    counterparty_phone: str = Field(min_length=13, max_length=13)
+    weight: float = Field(gt=0, le=10_000)
+    volume: float = Field(gt=0, le=1_000)
     special_instructions: str | None = Field(default=None, max_length=1000)
     requested_pickup_from: datetime
     pickup_address: AddressIn
     delivery_address: AddressIn
     payment_method: PaymentMethod
+
+    @field_validator("counterparty_phone")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        if not _PHONE_RE.match(v):
+            raise ValueError("Телефон має бути у форматі +380XXXXXXXXX")
+        return v
+
+    @field_validator("requested_pickup_from")
+    @classmethod
+    def validate_tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None or v.utcoffset() is None:
+            raise ValueError("requested_pickup_from must include timezone offset")
+        return v
 
 
 class OrderConfirmIn(BaseModel):

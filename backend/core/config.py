@@ -32,6 +32,15 @@ class AuthConfig(BaseModel):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
     refresh_cookie_name: str = "refresh_token"
+    cookie_secure: bool = False
+
+
+class CorsConfig(BaseModel):
+    origins: list[str] = [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:3001",
+    ]
 
 
 class SupportConfig(BaseModel):
@@ -48,7 +57,9 @@ class Settings(BaseSettings):
     run: RunConfig = RunConfig()
     db: DatabaseConfig
     auth: AuthConfig
+    cors: CorsConfig = CorsConfig()
     support: SupportConfig = SupportConfig()
+    debug_clock_enabled: bool = False
 
 
 settings = Settings()

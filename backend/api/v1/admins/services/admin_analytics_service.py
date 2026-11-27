@@ -7,7 +7,6 @@ from api.v1.orders.services.order_service import SERVICE_FEE
 from core.debug_clock import now_utc
 from core.models.enums import OrderStatus
 from core.models.order import Order
-from core.models.order_logistics import OrderLogistics
 from core.models.payment import Payment
 from core.schemas.admin import AnalyticsDailyItem, AnalyticsSummaryOut
 

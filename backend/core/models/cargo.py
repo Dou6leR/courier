@@ -17,7 +17,7 @@ class Cargo(Base):
         primary_key=True,
     )
     weight: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
-    volume: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    volume: Mapped[float] = mapped_column(Numeric(10, 3), nullable=False)
     special_instructions: Mapped[str | None] = mapped_column(
         String(1000), nullable=True
     )

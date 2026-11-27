@@ -1,5 +1,5 @@
 from fastapi import HTTPException, status
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.admins.services.admin_mappers import (
@@ -7,20 +7,27 @@ from api.v1.admins.services.admin_mappers import (
     map_order_status_to_ui,
     ui_status_to_db_set,
 )
+from api.v1.couriers.services.route_planner_service import LVIV_TZ, RoutePlannerService
 from api.v1.orders.services.order_service import (
     _order_load_options,
     _to_order_out,
 )
 from core.debug_clock import now_utc
 from core.models.address import Address
+from core.models.enums import OrderStatus
 from core.models.order import Order
 from core.models.order_logistics import OrderLogistics
 from core.models.user import User
 from core.schemas.admin import (
     AdminOrderDetailOut,
     AdminOrderOut,
+    AdminOrderStatsOut,
     OrderStatusFilter,
 )
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _flat_address(addr: Address) -> str:
@@ -95,7 +102,7 @@ class AdminOrderService:
         if db_statuses is not None:
             stmt = stmt.where(Order.status.in_(db_statuses))
         if search:
-            like = f"%{search.strip()}%"
+            like = f"%{_escape_like(search.strip())}%"
             SenderUser = User.__table__.alias("sender_user")
             CourierUser = User.__table__.alias("courier_user")
             stmt = (
@@ -108,17 +115,33 @@ class AdminOrderService:
                 )
                 .where(
                     or_(
-                        cast(Order.id, String).ilike(like),
-                        SenderUser.c.full_name.ilike(like),
-                        CourierUser.c.full_name.ilike(like),
+                        cast(Order.id, String).ilike(like, escape="\\"),
+                        SenderUser.c.full_name.ilike(like, escape="\\"),
+                        CourierUser.c.full_name.ilike(like, escape="\\"),
                     )
                 )
             )
-        stmt = stmt.order_by(Order.created_at.desc())
-        if limit:
-            stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.order_by(Order.created_at.desc()).limit(limit).offset(offset)
         rows = (await session.scalars(stmt)).unique().all()
         return [_order_to_admin_out(o) for o in rows]
+
+    @classmethod
+    async def stats(cls, session: AsyncSession) -> AdminOrderStatsOut:
+        rows = (
+            await session.execute(
+                select(Order.status, func.count(Order.id)).group_by(Order.status)
+            )
+        ).all()
+        counts = {s: int(c) for s, c in rows}
+        return AdminOrderStatsOut(
+            active=(
+                counts.get(OrderStatus.PENDING, 0)
+                + counts.get(OrderStatus.ASSIGNED, 0)
+                + counts.get(OrderStatus.PICKED_UP, 0)
+            ),
+            completed=counts.get(OrderStatus.DELIVERED, 0),
+            cancelled=counts.get(OrderStatus.CANCELLED, 0),
+        )
 
     @classmethod
     async def get_order(
@@ -131,15 +154,27 @@ class AdminOrderService:
     async def cancel_order(
         cls, session: AsyncSession, order_id: int
     ) -> AdminOrderDetailOut:
-        from core.models.enums import OrderStatus
-
         order = await cls._require(session, order_id)
         if order.status in (OrderStatus.CANCELLED, OrderStatus.DELIVERED):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Неможливо скасувати замовлення у цьому статусі",
             )
+        courier_id = order.logistics.courier_id if order.logistics else None
+        pickup_date = (
+            order.logistics.requested_pickup_from.astimezone(LVIV_TZ).date()
+            if order.logistics
+            else None
+        )
+        if order.logistics is not None:
+            order.logistics.courier_id = None
         order.status = OrderStatus.CANCELLED
+        await session.flush()
+
+        if courier_id is not None and pickup_date is not None:
+            async with session.begin_nested():
+                await RoutePlannerService.rebuild(session, courier_id, pickup_date)
+
         await session.commit()
         loaded = await cls._load(session, order_id)
         assert loaded is not None
@@ -150,6 +185,11 @@ class AdminOrderService:
         cls, session: AsyncSession, order_id: int
     ) -> AdminOrderDetailOut:
         order = await cls._require(session, order_id)
+        if order.status != OrderStatus.CANCELLED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Повернення можливе лише для скасованих замовлень",
+            )
         payment = order.payment
         if payment is None or payment.paid_at is None:
             raise HTTPException(

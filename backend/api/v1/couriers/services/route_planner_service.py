@@ -19,6 +19,7 @@ from core.routing import (
     RouteInfeasibleError,
     RouteOptimizer,
     RouteStop,
+    haversine_km,
 )
 
 LVIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -54,6 +55,42 @@ def km_to_timedelta(km: float) -> timedelta:
     return timedelta(hours=(km * DETOUR_FACTOR) / AVERAGE_SPEED_KMH)
 
 
+def compute_stop_etas(
+    base_time: datetime,
+    stops: list[RouteStop],
+    segments: list[float],
+    windows: dict[int, tuple[datetime, datetime]],
+) -> list[tuple[RouteStop, datetime]]:
+    """Compute arrival ETA for each stop, waiting for pickup windows and adding STOP_DURATION."""
+    current = base_time
+    stop_etas: list[tuple[RouteStop, datetime]] = []
+    for stop, seg_km in zip(stops, segments, strict=True):
+        current += km_to_timedelta(seg_km)
+        if stop.type == "pickup":
+            window = windows.get(stop.order_id)
+            if window is not None and current < window[0]:
+                current = window[0]
+        stop_etas.append((stop, current))
+        current += STOP_DURATION
+    return stop_etas
+
+
+def find_violating_order_ids(
+    stop_etas: list[tuple[RouteStop, datetime]],
+    windows: dict[int, tuple[datetime, datetime]],
+) -> set[int]:
+    """Return order IDs whose pickup or delivery ETA falls outside their 2-hour window."""
+    violating: set[int] = set()
+    for stop, eta in stop_etas:
+        window = windows.get(stop.order_id)
+        if window is None:
+            continue
+        wfrom, wto = window
+        if not (wfrom <= eta <= wto):
+            violating.add(stop.order_id)
+    return violating
+
+
 class RoutePlannerService:
     MAX_REBUILD_DEPTH = 3
 
@@ -72,6 +109,7 @@ class RoutePlannerService:
             select(Courier)
             .where(Courier.user_id == courier_id)
             .options(selectinload(Courier.transport))
+            .with_for_update()
         )
         if courier is None:
             return
@@ -159,6 +197,12 @@ class RoutePlannerService:
         try:
             result = RouteOptimizer.build_route(inp)
         except RouteInfeasibleError:
+            await session.execute(
+                delete(CourierRouteStop).where(
+                    CourierRouteStop.courier_id == courier_id,
+                    CourierRouteStop.plan_date == plan_date,
+                )
+            )
             return
 
         windows = {
@@ -170,26 +214,13 @@ class RoutePlannerService:
             if o.status == OrderStatus.ASSIGNED
         }
 
-        # First pass: compute ETAs along the optimizer's sequence.
-        current = plan_base_time(plan_date)
-        stop_etas: list[tuple[RouteStop, datetime]] = []
-        for stop, seg_km in zip(result.stops, result.segment_distances_km, strict=True):
-            current += km_to_timedelta(seg_km)
-            if stop.type == "pickup":
-                window = windows.get(stop.order_id)
-                if window is not None and current < window[0]:
-                    current = window[0]
-            stop_etas.append((stop, current))
-            current += STOP_DURATION
-
-        violating_ids: set[int] = set()
-        for stop, eta in stop_etas:
-            window = windows.get(stop.order_id)
-            if window is None:
-                continue
-            wfrom, wto = window
-            if not (wfrom <= eta <= wto):
-                violating_ids.add(stop.order_id)
+        stop_etas = compute_stop_etas(
+            plan_base_time(plan_date),
+            result.stops,
+            result.segment_distances_km,
+            windows,
+        )
+        violating_ids = find_violating_order_ids(stop_etas, windows)
 
         if violating_ids:
             for o in orders:
@@ -214,7 +245,8 @@ class RoutePlannerService:
 
                     for oid in violating_ids:
                         try:
-                            await AssignmentService.try_assign(session, oid)
+                            async with session.begin_nested():
+                                await AssignmentService.try_assign(session, oid)
                         except Exception:  # noqa: BLE001
                             pass
             return
@@ -255,9 +287,11 @@ class RoutePlannerService:
         stops = (
             await session.scalars(
                 select(CourierRouteStop)
+                .join(Order, Order.id == CourierRouteStop.order_id)
                 .where(
                     CourierRouteStop.courier_id == courier_id,
                     CourierRouteStop.plan_date == plan_date,
+                    Order.status.in_(ACTIVE_STATUSES),
                 )
                 .order_by(CourierRouteStop.seq)
                 .options(
@@ -272,8 +306,6 @@ class RoutePlannerService:
         ).all()
         if not stops:
             return
-
-        from core.routing import haversine_km
 
         prev_lat = float(courier.last_known_lat)
         prev_lon = float(courier.last_known_lon)

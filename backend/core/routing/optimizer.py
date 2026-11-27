@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Literal
 
 StopType = Literal["pickup", "delivery"]
@@ -81,6 +81,7 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         math.sin(dphi / 2) ** 2
         + math.cos(phi1) * math.cos(phi2) * math.sin(dlmb / 2) ** 2
     )
+    a = min(1.0, max(0.0, a))
     return 2 * r * math.asin(math.sqrt(a))
 
 
@@ -121,6 +122,10 @@ def _capacity_ok(
         return True
     cur_w = initial_w
     cur_v = initial_v
+    if max_w is not None and cur_w > max_w + 1e-6:
+        return False
+    if max_v is not None and cur_v > max_v + 1e-6:
+        return False
     for s in stops:
         delta = 1 if s.type == "pickup" else -1
         cur_w += delta * s.weight_kg
@@ -150,14 +155,6 @@ class RouteOptimizer:
             total_distance_km=total,
             segment_distances_km=segments,
         )
-
-    @classmethod
-    def insertion_cost(cls, inp: OptimizationInput, new_order: OrderPair) -> float:
-        """Additional route length (km) if new_order is inserted optimally."""
-        base = cls.build_route(inp)
-        new_inp = replace(inp, orders=inp.orders + (new_order,))
-        new_result = cls.build_route(new_inp)
-        return new_result.total_distance_km - base.total_distance_km
 
     @classmethod
     def _best_insert_single(

@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth.jwt import create_access_token, create_refresh_token
-from core.auth.password import hash_password, verify_password
+from core.auth.password import hash_password_async, verify_password_async
 from core.auth.roles import resolve_user_roles
 from core.config import settings
 from core.enums import UserRole
@@ -22,7 +22,7 @@ class AuthService:
             key=settings.auth.refresh_cookie_name,
             value=token,
             httponly=True,
-            secure=True,
+            secure=settings.auth.cookie_secure,
             samesite="lax",
             path="/api/v1/auth",
             max_age=settings.auth.refresh_token_expire_days * 24 * 3600,
@@ -52,6 +52,9 @@ class AuthService:
         response.delete_cookie(
             key=settings.auth.refresh_cookie_name,
             path="/api/v1/auth",
+            httponly=True,
+            secure=settings.auth.cookie_secure,
+            samesite="lax",
         )
 
     @classmethod
@@ -71,7 +74,7 @@ class AuthService:
             full_name=full_name,
             phone=phone,
             email=email,
-            password_hash=hash_password(password),
+            password_hash=await hash_password_async(password),
         )
         session.add(user)
         try:
@@ -120,7 +123,7 @@ class AuthService:
         cls, session: AsyncSession, email: str, password: str
     ) -> tuple[User, list[UserRole]]:
         user = await cls._get_user_by_email(session, email)
-        if user is None or not verify_password(password, user.password_hash):
+        if user is None or not await verify_password_async(password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid credentials",
@@ -147,7 +150,14 @@ class AuthService:
                 detail="User is already a client",
             )
         session.add(Client(user_id=user.id))
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User is already a client",
+            ) from exc
         return await resolve_user_roles(session, user.id)
 
     @classmethod

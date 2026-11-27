@@ -16,5 +16,5 @@ class TransportOut(BaseModel):
 class TransportUpsertIn(BaseModel):
     model: str = Field(min_length=1, max_length=128)
     type: TransportType
-    max_weight: float = Field(gt=0)
-    max_volume: float = Field(gt=0)
+    max_weight: float = Field(gt=0, le=100_000)
+    max_volume: float = Field(gt=0, le=1_000)

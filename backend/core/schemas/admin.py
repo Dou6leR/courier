@@ -50,6 +50,18 @@ class AdminOrderDetailOut(AdminOrderOut):
     order: OrderOut
 
 
+class AdminUserStatsOut(BaseModel):
+    total: int
+    clients: int
+    couriers: int
+
+
+class AdminOrderStatsOut(BaseModel):
+    active: int
+    completed: int
+    cancelled: int
+
+
 class AnalyticsSummaryOut(BaseModel):
     revenue: float
     total_income: float

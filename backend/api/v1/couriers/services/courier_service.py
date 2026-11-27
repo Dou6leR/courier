@@ -93,7 +93,8 @@ class CourierService:
 
         # Refresh today's route ETAs so the client map stays live.
         try:
-            await RoutePlannerService.touch_etas(session, user_id, _lviv_today())
+            async with session.begin_nested():
+                await RoutePlannerService.touch_etas(session, user_id, _lviv_today())
         except Exception:  # noqa: BLE001
             logger.exception("touch_etas failed for courier_id=%s", user_id)
 
@@ -162,7 +163,8 @@ class CourierService:
 
         for oid in freed_order_ids:
             try:
-                await AssignmentService.try_assign(session, oid)
+                async with session.begin_nested():
+                    await AssignmentService.try_assign(session, oid)
             except Exception:  # noqa: BLE001
                 logger.exception("reassign failed for order_id=%s", oid)
 
@@ -191,6 +193,31 @@ class CourierService:
             session.add(transport)
             await session.flush()
             courier.transport_id = transport.id
+
+        active_dates_stmt = (
+            select(OrderLogistics.requested_pickup_from)
+            .join(Order, Order.id == OrderLogistics.order_id)
+            .where(
+                OrderLogistics.courier_id == user_id,
+                Order.status.in_(ACTIVE_STATUSES),
+            )
+        )
+        active_dates = {
+            dt.astimezone(LVIV_TZ).date()
+            for dt in (await session.scalars(active_dates_stmt)).all()
+        }
+        await session.flush()
+        for d in active_dates:
+            try:
+                async with session.begin_nested():
+                    await RoutePlannerService.rebuild(session, user_id, d)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "rebuild after transport upsert failed for courier_id=%s date=%s",
+                    user_id,
+                    d,
+                )
+
         await session.commit()
         await session.refresh(courier)
         return CourierMeOut.model_validate(courier)
@@ -202,6 +229,20 @@ class CourierService:
         user_id: int,
     ) -> CourierMeOut:
         courier = await cls._get_courier(session, user_id)
+        active_orders = await session.scalar(
+            select(func.count())
+            .select_from(Order)
+            .join(OrderLogistics, OrderLogistics.order_id == Order.id)
+            .where(
+                OrderLogistics.courier_id == user_id,
+                Order.status.in_(ACTIVE_STATUSES),
+            )
+        )
+        if active_orders:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Неможливо прибрати транспорт, поки є активні доставки",
+            )
         old_transport = courier.transport
         courier.transport_id = None
         await session.flush()
@@ -436,7 +477,12 @@ class CourierService:
 
         plan_date = order.logistics.requested_pickup_from.astimezone(LVIV_TZ).date()
         today = _lviv_today()
-        if plan_date != today:
+        if new_status == OrderStatus.PICKED_UP and plan_date != today:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Це замовлення не на сьогоднішній маршрут",
+            )
+        if new_status == OrderStatus.DELIVERED and plan_date > today:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Це замовлення не на сьогоднішній маршрут",
@@ -448,7 +494,7 @@ class CourierService:
                 if new_status == OrderStatus.PICKED_UP
                 else RouteStopType.DELIVERY
             )
-            next_stop = await cls._next_active_stop(session, user_id, today)
+            next_stop = await cls._next_active_stop(session, user_id, plan_date)
             if next_stop is None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -468,7 +514,8 @@ class CourierService:
             order.logistics.actual_delivery_time = now
 
         try:
-            await RoutePlannerService.rebuild(session, user_id, plan_date)
+            async with session.begin_nested():
+                await RoutePlannerService.rebuild(session, user_id, plan_date)
         except Exception:  # noqa: BLE001
             logger.exception(
                 "rebuild after status change failed for order_id=%s", order_id
@@ -539,6 +586,7 @@ async def _retry_pending_assignments(session: AsyncSession) -> None:
 
     for oid in pending_ids:
         try:
-            await AssignmentService.try_assign(session, oid)
+            async with session.begin_nested():
+                await AssignmentService.try_assign(session, oid)
         except Exception:  # noqa: BLE001
             logger.exception("try_assign failed in retry for order_id=%s", oid)

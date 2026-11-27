@@ -46,7 +46,7 @@ class UserService:
         user = await session.scalar(
             select(User).where(User.phone == phone)
         )
-        if user is None:
+        if user is None or not user.is_active:
             return {"exists": False, "reason": "not_found"}
         if user.id == current_user_id:
             return {"exists": False, "reason": "self"}
@@ -54,5 +54,5 @@ class UserService:
             select(Client).where(Client.user_id == user.id)
         )
         if client is None:
-            return {"exists": False, "reason": "not_client"}
+            return {"exists": False, "reason": "not_found"}
         return {"exists": True, "full_name": user.full_name}

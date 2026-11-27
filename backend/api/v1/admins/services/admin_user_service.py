@@ -13,9 +13,13 @@ from core.models.enums import OrderStatus
 from core.models.order import Order
 from core.models.order_logistics import OrderLogistics
 from core.models.user import User
-from core.schemas.admin import AdminUserOut, UserRoleFilter
+from core.schemas.admin import AdminUserOut, AdminUserStatsOut, UserRoleFilter
 
 logger = logging.getLogger(__name__)
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class AdminUserService:
@@ -35,17 +39,23 @@ class AdminUserService:
         return admin_ids, courier_ids, client_ids
 
     @classmethod
-    async def _orders_counts(cls, session: AsyncSession) -> dict[int, int]:
+    async def _orders_counts(
+        cls, session: AsyncSession, user_ids: list[int]
+    ) -> dict[int, int]:
+        if not user_ids:
+            return {}
         sender_rows = (
             await session.execute(
-                select(Order.sender_id, func.count(Order.id)).group_by(Order.sender_id)
+                select(Order.sender_id, func.count(Order.id))
+                .where(Order.sender_id.in_(user_ids))
+                .group_by(Order.sender_id)
             )
         ).all()
         recipient_rows = (
             await session.execute(
-                select(Order.recipient_id, func.count(Order.id)).group_by(
-                    Order.recipient_id
-                )
+                select(Order.recipient_id, func.count(Order.id))
+                .where(Order.recipient_id.in_(user_ids))
+                .group_by(Order.recipient_id)
             )
         ).all()
         counts: dict[int, int] = {}
@@ -56,10 +66,16 @@ class AdminUserService:
         return counts
 
     @classmethod
-    async def _courier_ratings(cls, session: AsyncSession) -> dict[int, float]:
+    async def _courier_ratings(
+        cls, session: AsyncSession, user_ids: list[int]
+    ) -> dict[int, float]:
+        if not user_ids:
+            return {}
         rows = (
             await session.execute(
-                select(Courier.user_id, Courier.rating_avg)
+                select(Courier.user_id, Courier.rating_avg).where(
+                    Courier.user_id.in_(user_ids)
+                )
             )
         ).all()
         return {uid: float(r) for uid, r in rows}
@@ -105,12 +121,12 @@ class AdminUserService:
 
         stmt = select(User).order_by(User.id.asc())
         if search:
-            like = f"%{search.strip()}%"
+            like = f"%{_escape_like(search.strip())}%"
             stmt = stmt.where(
                 or_(
-                    User.full_name.ilike(like),
-                    User.email.ilike(like),
-                    User.phone.ilike(like),
+                    User.full_name.ilike(like, escape="\\"),
+                    User.email.ilike(like, escape="\\"),
+                    User.phone.ilike(like, escape="\\"),
                 )
             )
         if role_filter != "all":
@@ -121,21 +137,44 @@ class AdminUserService:
             }[role_filter]
             stmt = stmt.where(User.id.in_(target_ids))
 
-        if limit:
-            stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.limit(limit).offset(offset)
         users = (await session.scalars(stmt)).all()
+        page_ids = [u.id for u in users]
 
-        counts = await cls._orders_counts(session)
-        ratings = await cls._courier_ratings(session)
+        counts = await cls._orders_counts(session, page_ids)
+        ratings = await cls._courier_ratings(session, page_ids)
         return [
             cls._build(u, admin_ids, courier_ids, client_ids, counts, ratings)
             for u in users
         ]
 
     @classmethod
+    async def stats(cls, session: AsyncSession) -> AdminUserStatsOut:
+        total = int(
+            (await session.scalar(select(func.count()).select_from(User))) or 0
+        )
+        clients = int(
+            (await session.scalar(select(func.count()).select_from(Client))) or 0
+        )
+        couriers = int(
+            (await session.scalar(select(func.count()).select_from(Courier))) or 0
+        )
+        return AdminUserStatsOut(total=total, clients=clients, couriers=couriers)
+
+    @classmethod
     async def set_active(
-        cls, session: AsyncSession, user_id: int, is_active: bool
+        cls,
+        session: AsyncSession,
+        user_id: int,
+        is_active: bool,
+        *,
+        current_user_id: int | None = None,
     ) -> AdminUserOut:
+        if current_user_id is not None and user_id == current_user_id and not is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Неможливо деактивувати власний акаунт",
+            )
         user = await session.get(User, user_id)
         if user is None:
             raise HTTPException(
@@ -153,8 +192,8 @@ class AdminUserService:
         await session.refresh(user)
 
         admin_ids, courier_ids, client_ids = await cls._role_sets(session)
-        counts = await cls._orders_counts(session)
-        ratings = await cls._courier_ratings(session)
+        counts = await cls._orders_counts(session, [user.id])
+        ratings = await cls._courier_ratings(session, [user.id])
         return cls._build(user, admin_ids, courier_ids, client_ids, counts, ratings)
 
     @classmethod
@@ -221,7 +260,8 @@ class AdminUserService:
 
         for oid in freed_ids:
             try:
-                await AssignmentService.try_assign(session, oid)
+                async with session.begin_nested():
+                    await AssignmentService.try_assign(session, oid)
             except Exception:
                 logger.exception("reassign failed for order_id=%s", oid)
 
