@@ -38,19 +38,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setBootstrapped(true);
       return;
     }
-    const timeout = setTimeout(() => {
-      if (!cancelled) setBootstrapped(true);
-    }, 2500);
     authApi
       .refresh()
       .then((res) => {
-        clearTimeout(timeout);
         if (cancelled) return;
         setAccessToken(res.access_token);
         setTokenState(res.access_token);
+        qc.setQueryData(["auth", "me"], res.user);
       })
       .catch(() => {
-        clearTimeout(timeout);
+        /* unauthenticated */
       })
       .finally(() => {
         if (!cancelled) setBootstrapped(true);
@@ -66,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(next);
       setTokenState(next);
       if (!next) {
-        qc.removeQueries({ queryKey: ["auth", "me"] });
+        qc.clear();
       } else {
         qc.invalidateQueries({ queryKey: ["auth", "me"] });
       }

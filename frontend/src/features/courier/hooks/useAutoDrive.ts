@@ -15,7 +15,6 @@ export interface DriveSegment {
 // Demo tempo — base step that gets multiplied by `speed`.
 const TICK_MS = 1000;
 const BASE_STEP_METERS = 20;
-const ARRIVAL_EPSILON_M = 5;
 
 function distMeters(a: LatLon, b: LatLon): number {
   const r = 6371_000;
@@ -115,69 +114,77 @@ export function useAutoDrive({
 
   useEffect(() => {
     if (!running) return;
+    let inFlight = false;
 
     const tick = async () => {
-      let cur = posRef.current;
-      if (!cur) {
-        setRunning(false);
-        return;
-      }
-      const segs = segmentsRef.current;
-      if (segIdxRef.current >= segs.length) {
-        setRunning(false);
-        return;
-      }
-
-      let remaining = BASE_STEP_METERS * Math.max(0.1, speedRef.current);
-
-      while (remaining > 0) {
-        if (segIdxRef.current >= segs.length) break;
-
-        if (pathRef.current.length < 2) {
-          posRef.current = cur;
-          await ensurePath();
-          if (pathRef.current.length < 2) break;
-        }
-
-        const target = pathRef.current[ptIdxRef.current + 1];
-        if (!target) {
-          try {
-            await onReachRef.current?.(segs[segIdxRef.current]);
-          } catch {
-            // ignore
-          }
-          segIdxRef.current += 1;
-          ptIdxRef.current = 0;
-          pathRef.current = [];
-          continue;
-        }
-
-        const d = distMeters(cur, target);
-        if (d <= remaining) {
-          cur = target;
-          ptIdxRef.current += 1;
-          remaining -= d;
-        } else {
-          cur = moveAlong(cur, target, remaining);
-          remaining = 0;
-        }
-      }
-
-      posRef.current = cur;
-      qc.setQueryData<CourierMe | undefined>(["courier", "me"], (prev) =>
-        prev
-          ? {
-              ...prev,
-              last_known_lat: cur[0],
-              last_known_lon: cur[1],
-              last_location_at: new Date().toISOString(),
-            }
-          : prev,
-      );
+      if (inFlight) return;
+      inFlight = true;
       try {
-        await courierApi.updateLocation({ lat: cur[0], lon: cur[1] });
-      } catch {
-        // transient errors ignored
+        let cur = posRef.current;
+        if (!cur) {
+          setRunning(false);
+          return;
+        }
+        const segs = segmentsRef.current;
+        if (segIdxRef.current >= segs.length) {
+          setRunning(false);
+          return;
+        }
+
+        let remaining = BASE_STEP_METERS * Math.max(0.1, speedRef.current);
+
+        while (remaining > 0) {
+          if (segIdxRef.current >= segs.length) break;
+
+          if (pathRef.current.length < 2) {
+            posRef.current = cur;
+            await ensurePath();
+            if (pathRef.current.length < 2) break;
+          }
+
+          const target = pathRef.current[ptIdxRef.current + 1];
+          if (!target) {
+            try {
+              await onReachRef.current?.(segs[segIdxRef.current]);
+            } catch {
+              setRunning(false);
+              return;
+            }
+            segIdxRef.current += 1;
+            ptIdxRef.current = 0;
+            pathRef.current = [];
+            continue;
+          }
+
+          const d = distMeters(cur, target);
+          if (d <= remaining) {
+            cur = target;
+            ptIdxRef.current += 1;
+            remaining -= d;
+          } else {
+            cur = moveAlong(cur, target, remaining);
+            remaining = 0;
+          }
+        }
+
+        posRef.current = cur;
+        qc.setQueryData<CourierMe | undefined>(["courier", "me"], (prev) =>
+          prev
+            ? {
+                ...prev,
+                last_known_lat: cur[0],
+                last_known_lon: cur[1],
+                last_location_at: new Date().toISOString(),
+              }
+            : prev,
+        );
+        try {
+          await courierApi.updateLocation({ lat: cur[0], lon: cur[1] });
+        } catch {
+          // transient errors ignored
+        }
+      } finally {
+        inFlight = false;
       }
     };
 

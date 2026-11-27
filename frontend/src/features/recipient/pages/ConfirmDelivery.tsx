@@ -102,8 +102,21 @@ export default function ConfirmDelivery() {
     }
   };
 
-  if (isLoading || !order) {
+  if (isLoading) {
     return <div className="p-6 text-center text-sm text-gray-500">Завантаження…</div>;
+  }
+  if (!order) {
+    return (
+      <div className="p-6 text-center space-y-3">
+        <p className="text-sm text-red-600">Не вдалося завантажити замовлення</p>
+        <button
+          onClick={() => navigate("/client")}
+          className="text-sm text-blue-600 font-medium"
+        >
+          Повернутися
+        </button>
+      </div>
+    );
   }
 
   const creatorIsSender = order.created_by_user_id === order.sender_user_id;

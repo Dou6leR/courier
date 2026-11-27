@@ -2,7 +2,7 @@ import { Search, User, Package, Star } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import axios from "axios";
-import { useAdminUsers, useInfiniteAdminUsers, useToggleUserActive } from "../hooks";
+import { useAdminUserStats, useInfiniteAdminUsers, useToggleUserActive } from "../hooks";
 import type { AdminRoleFilter, AdminUser } from "../types";
 
 type UiRoleFilter = "all" | "client" | "courier";
@@ -14,9 +14,9 @@ const ROLE_LABELS: Record<UiRoleFilter, string> = {
 };
 
 function primaryRole(u: AdminUser): "client" | "courier" | "admin" {
+  if (u.roles.includes("admin")) return "admin";
   if (u.roles.includes("courier")) return "courier";
-  if (u.roles.includes("client")) return "client";
-  return "admin";
+  return "client";
 }
 
 function roleBadge(role: "client" | "courier" | "admin") {
@@ -35,7 +35,8 @@ export default function Users() {
 
   const apiRoleFilter: AdminRoleFilter = roleFilter === "all" ? "all" : roleFilter;
 
-  const { data: allUsers = [] } = useAdminUsers({ limit: 0 });
+  const { data: stats = { total: 0, clients: 0, couriers: 0 } } =
+    useAdminUserStats();
   const {
     data: infiniteData,
     isLoading,
@@ -62,12 +63,6 @@ export default function Users() {
         },
       },
     );
-  };
-
-  const stats = {
-    total: allUsers.length,
-    clients: allUsers.filter((u) => u.roles.includes("client")).length,
-    couriers: allUsers.filter((u) => u.roles.includes("courier")).length,
   };
 
   return (

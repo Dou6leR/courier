@@ -49,6 +49,7 @@ function formatDayLabel(dateIso: string, todayIso: string): string {
 }
 
 const SELECTED_DATE_KEY = "courier.selectedDate";
+const IS_DEV = import.meta.env.DEV;
 
 export default function CourierDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -75,16 +76,17 @@ export default function CourierDashboard() {
   const selectedDate = resolvedDate;
   const isToday = selectedDate === todayIso;
 
-  const [debugMode, setDebugMode] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
+  const [debugModeState, setDebugModeState] = useState<boolean>(() => {
+    if (!IS_DEV || typeof window === "undefined") return false;
     const stored = window.localStorage.getItem("courier.debugMode");
     if (stored === null) return true;
     return stored === "1";
   });
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem("courier.debugMode", debugMode ? "1" : "0");
-  }, [debugMode]);
+    if (!IS_DEV || typeof window === "undefined") return;
+    window.localStorage.setItem("courier.debugMode", debugModeState ? "1" : "0");
+  }, [debugModeState]);
+  const debugMode = IS_DEV && debugModeState;
 
   const [driveSpeed, setDriveSpeed] = useState<number>(() => {
     if (typeof window === "undefined") return 1;
@@ -144,6 +146,7 @@ export default function CourierDashboard() {
               e.response?.data?.detail ?? "Помилка оновлення статусу"
             : "Помилка оновлення статусу";
         toast.error(String(msg));
+        throw e;
       }
     },
     [updateStatus],
@@ -220,8 +223,8 @@ export default function CourierDashboard() {
           })}
         </div>
 
-        {/* Debug controls (today only) */}
-        {isToday && (
+        {/* Debug controls (dev + today only) */}
+        {IS_DEV && isToday && (
           <div className="bg-white rounded-2xl border border-gray-200 p-4">
             <div className="flex items-center justify-between">
               <div>
@@ -237,8 +240,8 @@ export default function CourierDashboard() {
                 <input
                   type="checkbox"
                   className="sr-only peer"
-                  checked={debugMode}
-                  onChange={(e) => setDebugMode(e.target.checked)}
+                  checked={debugModeState}
+                  onChange={(e) => setDebugModeState(e.target.checked)}
                 />
                 <div className="w-11 h-6 bg-gray-200 peer-checked:bg-blue-600 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-5"></div>
               </label>

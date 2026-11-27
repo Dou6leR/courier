@@ -13,7 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  useAdminOrders,
+  useAdminOrderStats,
   useInfiniteAdminOrders,
   useCancelOrder,
   useRefundOrder,
@@ -62,7 +62,8 @@ export default function AdminDashboard() {
   });
   const orders = infiniteData?.pages.flat() ?? [];
 
-  const { data: allOrders = [] } = useAdminOrders({ limit: 0 });
+  const { data: stats = { active: 0, completed: 0, cancelled: 0 } } =
+    useAdminOrderStats();
 
   const cancelMutation = useCancelOrder();
   const refundMutation = useRefundOrder();
@@ -125,12 +126,6 @@ export default function AdminDashboard() {
         toast.error(extractError(err, "Не вдалося повернути кошти"));
       },
     });
-  };
-
-  const stats = {
-    active: allOrders.filter((o) => o.status === "active").length,
-    completed: allOrders.filter((o) => o.status === "completed").length,
-    cancelled: allOrders.filter((o) => o.status === "cancelled").length,
   };
 
   return (

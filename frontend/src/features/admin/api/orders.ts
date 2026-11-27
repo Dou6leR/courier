@@ -3,6 +3,7 @@ import type {
   AdminOrder,
   AdminOrderDetail,
   AdminOrdersFilter,
+  AdminOrderStats,
 } from "../types";
 
 export const adminOrdersApi = {
@@ -17,6 +18,9 @@ export const adminOrdersApi = {
         },
       })
       .then((r) => r.data),
+
+  stats: () =>
+    api.get<AdminOrderStats>("/admins/orders/stats").then((r) => r.data),
 
   get: (id: number) =>
     api.get<AdminOrderDetail>(`/admins/orders/${id}`).then((r) => r.data),

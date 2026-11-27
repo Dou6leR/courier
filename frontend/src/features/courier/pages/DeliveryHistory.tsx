@@ -50,7 +50,9 @@ export default function DeliveryHistory() {
             <p className="text-2xl font-bold text-white">
               ₴{totalEarnings.toFixed(2)}
             </p>
-            <p className="text-xs text-blue-100 mt-1">За місяць</p>
+            <p className="text-xs text-blue-100 mt-1">
+              {hasNextPage ? `За ${totalDeliveries} завантажених` : "За місяць"}
+            </p>
           </div>
 
           <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm">
@@ -87,7 +89,7 @@ export default function DeliveryHistory() {
                       #{delivery.id}
                     </p>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      {formatDate(delivery.created_at)}
+                      {formatDate(delivery.actual_delivery_time ?? delivery.created_at)}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">

@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import type { AdminUser, AdminUsersFilter } from "../types";
+import type { AdminUser, AdminUsersFilter, AdminUserStats } from "../types";
 
 export const adminUsersApi = {
   list: (filters: AdminUsersFilter = {}) =>
@@ -13,6 +13,9 @@ export const adminUsersApi = {
         },
       })
       .then((r) => r.data),
+
+  stats: () =>
+    api.get<AdminUserStats>("/admins/users/stats").then((r) => r.data),
 
   setStatus: (id: number, is_active: boolean) =>
     api

@@ -54,6 +54,18 @@ export interface DateRange {
   to?: string;
 }
 
+export interface AdminUserStats {
+  total: number;
+  clients: number;
+  couriers: number;
+}
+
+export interface AdminOrderStats {
+  active: number;
+  completed: number;
+  cancelled: number;
+}
+
 export interface AnalyticsSummary {
   revenue: number;
   total_income: number;

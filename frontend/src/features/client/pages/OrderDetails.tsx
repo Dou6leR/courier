@@ -363,7 +363,11 @@ export default function OrderDetails() {
               <div className="text-sm flex justify-between">
                 <span className="text-gray-600">Метод</span>
                 <span className="font-medium">
-                  {order.payment.method === "cash" ? "Готівка" : "Картка"}
+                  {order.payment.method === "cash"
+                    ? "Готівка"
+                    : order.payment.method === "online"
+                      ? "Онлайн"
+                      : "Картка"}
                 </span>
               </div>
               <div className="text-sm flex justify-between">
@@ -392,16 +396,19 @@ export default function OrderDetails() {
           )}
 
           <div className="space-y-2">
-            {user.id !== order.created_by_user_id && !order.is_confirmed && (
-              <button
-                onClick={handleConfirm}
-                disabled={confirm.isPending}
-                className="w-full bg-blue-600 text-white py-3 rounded-lg font-medium hover:bg-blue-700 disabled:bg-gray-300"
-              >
-                Підтвердити
-              </button>
-            )}
-            {order.sender_user_id === user.id &&
+            {order.status === "pending" &&
+              user.id !== order.created_by_user_id &&
+              !order.is_confirmed && (
+                <button
+                  onClick={handleConfirm}
+                  disabled={confirm.isPending}
+                  className="w-full bg-blue-600 text-white py-3 rounded-lg font-medium hover:bg-blue-700 disabled:bg-gray-300"
+                >
+                  Підтвердити
+                </button>
+              )}
+            {order.status !== "cancelled" &&
+              order.sender_user_id === user.id &&
               order.payment &&
               !order.payment.paid_at && (
                 <button

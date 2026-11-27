@@ -25,6 +25,13 @@ export function useAdminUsers(filters: AdminUsersFilter = {}) {
   });
 }
 
+export function useAdminUserStats() {
+  return useQuery({
+    queryKey: [...ADMIN_USERS_KEY, "stats"],
+    queryFn: () => adminUsersApi.stats(),
+  });
+}
+
 export function useInfiniteAdminUsers(filters: Omit<AdminUsersFilter, "limit" | "offset"> = {}) {
   return useInfiniteQuery({
     queryKey: [...ADMIN_USERS_KEY, "infinite", filters],
@@ -51,6 +58,13 @@ export function useAdminOrders(filters: AdminOrdersFilter = {}) {
   return useQuery({
     queryKey: [...ADMIN_ORDERS_KEY, filters],
     queryFn: () => adminOrdersApi.list(filters),
+  });
+}
+
+export function useAdminOrderStats() {
+  return useQuery({
+    queryKey: [...ADMIN_ORDERS_KEY, "stats"],
+    queryFn: () => adminOrdersApi.stats(),
   });
 }
 

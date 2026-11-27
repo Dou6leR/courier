@@ -10,7 +10,7 @@ import type {
 
 export const ordersApi = {
   create: (payload: OrderCreatePayload) =>
-    api.post<Order>("/orders", payload).then((r) => r.data),
+    api.post<Order>("/orders/", payload).then((r) => r.data),
 
   listMine: (filters: OrdersListFilters = {}) =>
     api

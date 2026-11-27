@@ -9,20 +9,9 @@ import {
   useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
-import markerIcon from "leaflet/dist/images/marker-icon.png";
-import markerShadow from "leaflet/dist/images/marker-shadow.png";
+import "@/lib/leaflet";
 import { fetchOsrmRoute } from "@/lib/osrm";
 import type { RoutePoint } from "../types";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
 
 interface LatLon {
   lat: number;
@@ -82,14 +71,19 @@ function fetchOsrmSegment(
   return fetchOsrmRoute([a.lat, a.lon], [b.lat, b.lon]);
 }
 
-function FitBounds({ bounds }: { bounds: [number, number][] }) {
+function FitBounds({
+  bounds,
+  fitKey,
+}: {
+  bounds: [number, number][];
+  fitKey: string;
+}) {
   const map = useMap();
-  const boundsKey = bounds.map((b) => `${b[0]},${b[1]}`).join("|");
   useEffect(() => {
     if (bounds.length < 2) return;
     map.fitBounds(bounds, { padding: [30, 30] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boundsKey, map]);
+  }, [fitKey, map]);
   return null;
 }
 
@@ -188,6 +182,8 @@ export function CourierRouteMap({
   }, [validPoints, startLocation]);
 
   const [segments, setSegments] = useState<SegmentGeom[]>([]);
+  const onSegmentsChangeRef = useRef(onSegmentsChange);
+  onSegmentsChangeRef.current = onSegmentsChange;
 
   useEffect(() => {
     let cancelled = false;
@@ -210,14 +206,14 @@ export function CourierRouteMap({
       }
       if (!cancelled) {
         setSegments(out);
-        onSegmentsChange?.(out.map((s) => s.path));
+        onSegmentsChangeRef.current?.(out.map((s) => s.path));
       }
     }
     void load();
     return () => {
       cancelled = true;
     };
-  }, [segmentEndpoints, onSegmentsChange]);
+  }, [segmentEndpoints]);
 
   const bounds: [number, number][] = [];
   if (startLocation) bounds.push([startLocation.lat, startLocation.lon]);
@@ -245,7 +241,7 @@ export function CourierRouteMap({
           attribution="&copy; OpenStreetMap contributors"
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
-        <FitBounds bounds={bounds} />
+        <FitBounds bounds={bounds} fitKey={pointsKey} />
         {onMapClick && <ClickHandler onPick={onMapClick} />}
         {courierLocation && (
           <Marker

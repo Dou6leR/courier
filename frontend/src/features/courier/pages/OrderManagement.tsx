@@ -29,9 +29,22 @@ export default function OrderManagement() {
   const orderId = Number(id);
   const { data: order, isLoading } = useCourierOrder(orderId);
 
-  if (isLoading || !order) {
+  if (isLoading) {
     return (
       <div className="p-6 text-sm text-gray-500">Завантаження…</div>
+    );
+  }
+  if (!order) {
+    return (
+      <div className="p-6 space-y-3">
+        <p className="text-sm text-red-600">Не вдалося завантажити замовлення</p>
+        <button
+          onClick={() => navigate("/courier")}
+          className="text-sm text-blue-600 font-medium"
+        >
+          На головну
+        </button>
+      </div>
     );
   }
 

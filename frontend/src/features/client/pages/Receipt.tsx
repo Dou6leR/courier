@@ -61,7 +61,14 @@ export default function Receipt() {
             <span>{receipt.total.toFixed(2)} грн</span>
           </div>
           <div className="mt-3 pt-3 border-t border-dashed border-gray-300 text-xs text-gray-600">
-            <div>Метод: {receipt.method === "cash" ? "Готівка" : "Картка"}</div>
+            <div>
+              Метод:{" "}
+              {receipt.method === "cash"
+                ? "Готівка"
+                : receipt.method === "online"
+                  ? "Онлайн"
+                  : "Картка"}
+            </div>
             <div>
               Оплачено:{" "}
               {receipt.paid_at

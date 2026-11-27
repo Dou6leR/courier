@@ -10,7 +10,7 @@ export interface UserMe {
   id: number;
   full_name: string;
   email: string;
-  phone: string | null;
+  phone: string;
   roles: UserRole[];
 }
 

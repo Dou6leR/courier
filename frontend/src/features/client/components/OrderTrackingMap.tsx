@@ -8,22 +8,10 @@ import {
   useMap,
 } from "react-leaflet";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import "@/lib/leaflet";
 import { Maximize2, Minimize2 } from "lucide-react";
-import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
-import markerIcon from "leaflet/dist/images/marker-icon.png";
-import markerShadow from "leaflet/dist/images/marker-shadow.png";
 import { fetchOsrmRoute } from "@/lib/osrm";
 import type { Order } from "@/features/client/types";
-
-// Vite marker icon fix
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
 
 const LVIV_CENTER: [number, number] = [49.8397, 24.0297];
 
@@ -150,12 +138,17 @@ export default function OrderTrackingMap({ order }: Props) {
   // OSRM polylines:
   //  - activePath: courier → next waypoint (pickup if not yet picked, else delivery)
   //  - remainingPath: pickup → delivery (only before pickup is done)
-  const pickupPos: [number, number] | null =
-    pickup.lat != null && pickup.lon != null ? [pickup.lat, pickup.lon] : null;
-  const deliveryPos: [number, number] | null =
-    delivery.lat != null && delivery.lon != null
-      ? [delivery.lat, delivery.lon]
-      : null;
+  const pickupPos = useMemo<[number, number] | null>(
+    () => (pickup.lat != null && pickup.lon != null ? [pickup.lat, pickup.lon] : null),
+    [pickup.lat, pickup.lon],
+  );
+  const deliveryPos = useMemo<[number, number] | null>(
+    () =>
+      delivery.lat != null && delivery.lon != null
+        ? [delivery.lat, delivery.lon]
+        : null,
+    [delivery.lat, delivery.lon],
+  );
 
   const beforePickup =
     order.status === "assigned" || !order.actual_pickup_time;
@@ -233,8 +226,8 @@ export default function OrderTrackingMap({ order }: Props) {
   }, [fullscreen]);
 
   const allPoints: [number, number][] = [];
-  if (pickup.lat && pickup.lon) allPoints.push([pickup.lat, pickup.lon]);
-  if (delivery.lat && delivery.lon) allPoints.push([delivery.lat, delivery.lon]);
+  if (pickupPos) allPoints.push(pickupPos);
+  if (deliveryPos) allPoints.push(deliveryPos);
   if (courierPos) allPoints.push(courierPos);
 
   const center: [number, number] =
@@ -277,8 +270,8 @@ export default function OrderTrackingMap({ order }: Props) {
             pathOptions={{ color: "#16a34a", weight: 5, opacity: 0.85 }}
           />
         )}
-        {pickup.lat && pickup.lon && (
-          <Marker position={[pickup.lat, pickup.lon]} icon={pickupIcon}>
+        {pickupPos && (
+          <Marker position={pickupPos} icon={pickupIcon}>
             <Popup>
               <b>Забір</b>
               <br />
@@ -286,8 +279,8 @@ export default function OrderTrackingMap({ order }: Props) {
             </Popup>
           </Marker>
         )}
-        {delivery.lat && delivery.lon && (
-          <Marker position={[delivery.lat, delivery.lon]} icon={deliveryIcon}>
+        {deliveryPos && (
+          <Marker position={deliveryPos} icon={deliveryIcon}>
             <Popup>
               <b>Доставка</b>
               <br />

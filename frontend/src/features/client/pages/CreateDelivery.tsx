@@ -110,9 +110,16 @@ export default function CreateDelivery() {
   const [phoneCheck, setPhoneCheck] = useState<PhoneCheckResult | null>(null);
   const [phoneChecking, setPhoneChecking] = useState(false);
   const phoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const doPhoneCheck = useCallback(async (phone: string) => {
-    if (!phone || phone.length < 10) {
+    if (!phone || !/^\+380\d{9}$/.test(phone)) {
       setPhoneCheck(null);
       return;
     }
@@ -155,6 +162,8 @@ export default function CreateDelivery() {
     const errs: Record<string, string> = {};
 
     if (!counterpartyPhone.trim()) errs.phone = "Вкажіть номер телефону";
+    else if (!/^\+380\d{9}$/.test(counterpartyPhone))
+      errs.phone = "Телефон має бути у форматі +380XXXXXXXXX";
     else if (phoneCheck && !phoneCheck.exists) {
       const msgs: Record<string, string> = {
         not_found: "Користувача з таким номером не знайдено",
@@ -218,7 +227,10 @@ export default function CreateDelivery() {
       });
       toast.success("Замовлення створено");
       setStep("waiting");
-      setTimeout(() => navigate(`/client/orders/${order.id}`), 800);
+      redirectTimerRef.current = setTimeout(
+        () => navigate(`/client/orders/${order.id}`),
+        800,
+      );
     } catch (e: unknown) {
       let msg = "Помилка створення";
       if (typeof e === "object" && e && "response" in e) {
@@ -372,7 +384,16 @@ export default function CreateDelivery() {
             <button
               key={d.value}
               type="button"
-              onClick={() => setPickupDate(d.value)}
+              onClick={() => {
+                setPickupDate(d.value);
+                if (isSlotDisabled(d.value, pickupSlotHour)) {
+                  const firstOpen = PICKUP_SLOTS.find(
+                    (s) => !isSlotDisabled(d.value, s.hour),
+                  );
+                  if (firstOpen) setPickupSlotHour(firstOpen.hour);
+                }
+                clearError("slot");
+              }}
               className={`py-2 rounded-lg border-2 text-sm font-medium transition-colors ${
                 pickupDate === d.value
                   ? "border-blue-600 bg-blue-50 text-blue-700"

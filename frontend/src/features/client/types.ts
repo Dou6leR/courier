@@ -13,8 +13,8 @@ export interface Address {
   street: string;
   building: string;
   apartment?: string | null;
-  lat: number;
-  lon: number;
+  lat: number | null;
+  lon: number | null;
 }
 
 export interface AddressInput {
@@ -50,11 +50,10 @@ export interface Review {
 import type { Transport } from "@/features/courier/types";
 
 export interface CourierBrief {
-  id: number;
   user_id: number;
   full_name: string;
-  phone: string | null;
-  rating_avg: number | null;
+  phone: string;
+  rating_avg: number;
   transport?: Transport | null;
   last_known_lat?: number | null;
   last_known_lon?: number | null;

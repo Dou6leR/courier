@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
-import markerIcon from "leaflet/dist/images/marker-icon.png";
-import markerShadow from "leaflet/dist/images/marker-shadow.png";
-
-// Vite marker icon fix
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: markerIcon2x,
-  iconUrl: markerIcon,
-  shadowUrl: markerShadow,
-});
+import "@/lib/leaflet";
 
 export interface AddressPickerValue {
   city: string;
@@ -32,13 +20,18 @@ interface Props {
 
 const DEFAULT_CENTER: [number, number] = [49.8397, 24.0297]; // Lviv
 
-// Throttle: at most 1 Nominatim request per second (global)
+// Throttle: at most 1 Nominatim request per second (serialized across instances)
 let lastNominatimCall = 0;
-async function throttleNominatim() {
-  const now = Date.now();
-  const wait = Math.max(0, 1000 - (now - lastNominatimCall));
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastNominatimCall = Date.now();
+let nominatimQueue: Promise<void> = Promise.resolve();
+function throttleNominatim(): Promise<void> {
+  const next = nominatimQueue.then(async () => {
+    const now = Date.now();
+    const wait = Math.max(0, 1000 - (now - lastNominatimCall));
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastNominatimCall = Date.now();
+  });
+  nominatimQueue = next.catch(() => {});
+  return next;
 }
 
 async function reverseGeocode(lat: number, lon: number) {
@@ -85,7 +78,12 @@ export default function AddressPicker({ value, onChange, label }: Props) {
   const [loading, setLoading] = useState(false);
   const markerRef = useRef<L.Marker | null>(null);
   const geocodeTimer = useRef<ReturnType<typeof setTimeout>>();
-  const skipForwardGeocode = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+
+  useEffect(() => {
+    return () => clearTimeout(geocodeTimer.current);
+  }, []);
 
   const hasPoint = value.lat !== 0 || value.lon !== 0;
   const center: [number, number] = hasPoint ? [value.lat, value.lon] : DEFAULT_CENTER;
@@ -96,15 +94,23 @@ export default function AddressPicker({ value, onChange, label }: Props) {
       setLoading(true);
       try {
         const result = await forwardGeocode(city, street, building);
-        if (result) onChange({ ...value, lat: result.lat, lon: result.lon, city, street, building });
+        if (result) {
+          onChange({
+            ...valueRef.current,
+            lat: result.lat,
+            lon: result.lon,
+            city,
+            street,
+            building,
+          });
+        }
       } catch {
         // silent
       } finally {
         setLoading(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [value.lat, value.lon, value.apartment],
+    [onChange],
   );
 
   const scheduleForwardGeocode = useCallback(
@@ -116,27 +122,26 @@ export default function AddressPicker({ value, onChange, label }: Props) {
   );
 
   const handleFieldChange = (field: "city" | "street" | "building", val: string) => {
-    const next = { ...value, [field]: val };
+    const next = { ...valueRef.current, [field]: val };
     onChange(next);
-    skipForwardGeocode.current = false;
     scheduleForwardGeocode(next.city, next.street, next.building);
   };
 
   const handlePick = async (lat: number, lon: number) => {
-    skipForwardGeocode.current = true;
     clearTimeout(geocodeTimer.current);
-    onChange({ ...value, lat, lon });
+    onChange({ ...valueRef.current, lat, lon });
     setLoading(true);
     try {
       const data = await reverseGeocode(lat, lon);
       const addr = data.address ?? {};
+      const latest = valueRef.current;
       onChange({
-        ...value,
+        ...latest,
         lat,
         lon,
-        city: addr.city || addr.town || addr.village || addr.hamlet || value.city || "",
-        street: addr.road || value.street || "",
-        building: addr.house_number || value.building || "",
+        city: addr.city || addr.town || addr.village || addr.hamlet || latest.city || "",
+        street: addr.road || latest.street || "",
+        building: addr.house_number || latest.building || "",
       });
     } catch {
       // silent; user can edit manually
