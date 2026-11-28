@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,13 +14,18 @@ from api.v1.couriers.services.route_planner_service import (
     RoutePlannerService,
     plan_base_time,
 )
-from api.v1.orders.services.order_service import _order_load_options, _to_order_out
+from api.v1.orders.services.order_service import (
+    SERVICE_FEE,
+    _order_load_options,
+    _to_order_out,
+)
 from core.debug_clock import now_in, now_utc
 from core.models.courier import Courier
 from core.models.courier_route_stop import CourierRouteStop
 from core.models.enums import OrderStatus, RouteStopType
 from core.models.order import Order
 from core.models.order_logistics import OrderLogistics
+from core.models.payment import Payment
 from core.models.transport import Transport
 from core.routing import haversine_km
 from core.schemas.courier import (
@@ -28,6 +33,7 @@ from core.schemas.courier import (
     CourierLocationIn,
     CourierMeOut,
     CourierRouteOut,
+    CourierStatsOut,
     RouteDayOut,
     RoutePointOut,
     TransportUpsertIn,
@@ -430,6 +436,49 @@ class CourierService:
         stmt = stmt.offset(offset).limit(limit)
         result = (await session.scalars(stmt)).all()
         return [_to_order_out(o, user_id) for o in result]
+
+    @classmethod
+    async def get_stats(
+        cls,
+        session: AsyncSession,
+        user_id: int,
+        period: Literal["last_month", "all"] = "last_month",
+    ) -> CourierStatsOut:
+        payout_expr = case(
+            (Payment.id.is_not(None), func.greatest(Payment.amount - SERVICE_FEE, 0)),
+            else_=0,
+        )
+        paid_payout_expr = case(
+            (
+                Payment.id.is_not(None) & Payment.paid_at.is_not(None),
+                func.greatest(Payment.amount - SERVICE_FEE, 0),
+            ),
+            else_=0,
+        )
+        stmt = (
+            select(
+                func.count(Order.id),
+                func.coalesce(func.sum(payout_expr), 0),
+                func.coalesce(func.sum(paid_payout_expr), 0),
+            )
+            .select_from(Order)
+            .join(OrderLogistics, OrderLogistics.order_id == Order.id)
+            .outerjoin(Payment, Payment.order_id == Order.id)
+            .where(
+                OrderLogistics.courier_id == user_id,
+                Order.status == OrderStatus.DELIVERED,
+            )
+        )
+        if period == "last_month":
+            stmt = stmt.where(Order.created_at >= now_utc() - timedelta(days=30))
+        row = (await session.execute(stmt)).one()
+        return CourierStatsOut(
+            period=period,
+            deliveries_count=int(row[0] or 0),
+            total_earnings=round(float(row[1] or 0), 2),
+            paid_earnings=round(float(row[2] or 0), 2),
+            service_fee=SERVICE_FEE,
+        )
 
     @classmethod
     async def get_order(

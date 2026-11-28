@@ -87,3 +87,11 @@ export interface LocationIn {
   lat: number;
   lon: number;
 }
+
+export interface CourierStats {
+  period: "last_month" | "all";
+  deliveries_count: number;
+  total_earnings: number;
+  paid_earnings: number;
+  service_fee: number;
+}

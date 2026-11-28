@@ -2,6 +2,7 @@ import { api } from "@/lib/api";
 import type {
   CourierMe,
   CourierRoute,
+  CourierStats,
   LocationIn,
   RouteDay,
   TransportUpsertIn,
@@ -33,4 +34,9 @@ export const courierApi = {
 
   getRouteDays: () =>
     api.get<RouteDay[]>("/couriers/me/route/days").then((r) => r.data),
+
+  getStats: (period: "last_month" | "all" = "last_month") =>
+    api
+      .get<CourierStats>("/couriers/me/stats", { params: { period } })
+      .then((r) => r.data),
 };

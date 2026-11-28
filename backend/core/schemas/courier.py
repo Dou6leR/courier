@@ -11,6 +11,7 @@ __all__ = [
     "CourierLocationIn",
     "CourierMeOut",
     "CourierRouteOut",
+    "CourierStatsOut",
     "RoutePointOut",
     "RouteDayOut",
     "TransportOut",
@@ -63,3 +64,11 @@ class RouteDayOut(BaseModel):
     plan_date: date
     stops_count: int
     orders_count: int
+
+
+class CourierStatsOut(BaseModel):
+    period: Literal["last_month", "all"]
+    deliveries_count: int
+    total_earnings: float
+    paid_earnings: float
+    service_fee: float

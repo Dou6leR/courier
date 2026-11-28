@@ -1,10 +1,14 @@
 import { Link } from "react-router-dom";
 import { Calendar, DollarSign, FileText } from "lucide-react";
-import { useMyCourierOrdersInfinite } from "@/features/courier/hooks";
+import {
+  useCourierStats,
+  useMyCourierOrdersInfinite,
+} from "@/features/courier/hooks";
 
-const SERVICE_FEE = 50;
+const DEFAULT_SERVICE_FEE = 50;
 
 export default function DeliveryHistory() {
+  const stats = useCourierStats("last_month");
   const {
     data,
     isLoading,
@@ -18,11 +22,10 @@ export default function DeliveryHistory() {
   });
 
   const deliveries = data?.pages.flat() ?? [];
-  const totalEarnings = deliveries.reduce(
-    (sum, d) => sum + Math.max((d.payment?.amount ?? 0) - SERVICE_FEE, 0),
-    0,
-  );
-  const totalDeliveries = deliveries.length;
+  const serviceFee = stats.data?.service_fee ?? DEFAULT_SERVICE_FEE;
+  const totalEarnings = stats.data?.total_earnings ?? 0;
+  const paidEarnings = stats.data?.paid_earnings ?? 0;
+  const totalDeliveries = stats.data?.deliveries_count ?? deliveries.length;
 
   const formatDate = (s: string) => {
     const date = new Date(s);
@@ -48,10 +51,12 @@ export default function DeliveryHistory() {
               <p className="text-sm text-blue-100">Зароблено</p>
             </div>
             <p className="text-2xl font-bold text-white">
-              ₴{totalEarnings.toFixed(2)}
+              {stats.isLoading ? "…" : `₴${totalEarnings.toFixed(2)}`}
             </p>
             <p className="text-xs text-blue-100 mt-1">
-              {hasNextPage ? `За ${totalDeliveries} завантажених` : "За місяць"}
+              {!stats.isLoading && paidEarnings < totalEarnings
+                ? `Оплачено: ₴${paidEarnings.toFixed(2)}`
+                : "За 30 днів"}
             </p>
           </div>
 
@@ -60,7 +65,9 @@ export default function DeliveryHistory() {
               <Calendar className="w-5 h-5 text-gray-600" />
               <p className="text-sm text-gray-500">Завершено</p>
             </div>
-            <p className="text-2xl font-bold text-gray-900">{totalDeliveries}</p>
+            <p className="text-2xl font-bold text-gray-900">
+              {stats.isLoading ? "…" : totalDeliveries}
+            </p>
             <p className="text-xs text-gray-500 mt-1">Доставок</p>
           </div>
         </div>
@@ -104,7 +111,7 @@ export default function DeliveryHistory() {
                     )}
                     <div className="text-right">
                       <p className="text-base font-semibold text-gray-900">
-                        ₴{Math.max((delivery.payment?.amount ?? 0) - SERVICE_FEE, 0).toFixed(2)}
+                        ₴{Math.max((delivery.payment?.amount ?? 0) - serviceFee, 0).toFixed(2)}
                       </p>
                       {delivery.payment?.paid_at && (
                         <p className="text-xs text-green-600 mt-0.5">✓ Оплачено</p>

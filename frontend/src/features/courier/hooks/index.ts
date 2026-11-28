@@ -9,6 +9,7 @@ const MINE_KEY = ["courier", "orders", "mine"] as const;
 const ROUTE_KEY = ["courier", "route"] as const;
 const ROUTE_DAYS_KEY = ["courier", "route", "days"] as const;
 const ME_KEY = ["courier", "me"] as const;
+const STATS_KEY = ["courier", "stats"] as const;
 
 export function useCourierMe() {
   return useQuery({
@@ -62,6 +63,7 @@ export function useUpdateOrderStatus() {
       qc.invalidateQueries({ queryKey: MINE_KEY });
       qc.invalidateQueries({ queryKey: ROUTE_KEY });
       qc.invalidateQueries({ queryKey: ROUTE_DAYS_KEY });
+      qc.invalidateQueries({ queryKey: STATS_KEY });
       qc.invalidateQueries({ queryKey: ["courier", "order", order.id] });
     },
   });
@@ -81,6 +83,13 @@ export function useRouteDays() {
     queryKey: ROUTE_DAYS_KEY,
     queryFn: () => courierApi.getRouteDays(),
     staleTime: 60_000,
+  });
+}
+
+export function useCourierStats(period: "last_month" | "all" = "last_month") {
+  return useQuery({
+    queryKey: [...STATS_KEY, period],
+    queryFn: () => courierApi.getStats(period),
   });
 }
 

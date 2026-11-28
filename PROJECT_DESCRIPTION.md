@@ -338,6 +338,7 @@ frontend/src/
 | `DELETE` | `/me/transport` | Прибрати транспорт (якщо немає активних доставок) | JWT + `courier` |
 | `GET` | `/me/route` | Маршрут на вибрану дату | JWT + `courier` |
 | `GET` | `/me/route/days` | Дні з активними зупинками | JWT + `courier` |
+| `GET` | `/me/stats` | Агрегована статистика доставок і заробітку (`last_month` / `all`) | JWT + `courier` |
 | `GET` | `/orders/mine` | Список замовлень кур'єра | JWT + `courier` |
 | `GET` | `/orders/{id}` | Деталі замовлення | JWT + `courier` |
 | `GET` | `/orders/{id}/receipt` | Деталі виплати кур'єру | JWT + `courier` |

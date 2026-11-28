@@ -16,6 +16,7 @@ from core.schemas.courier import (
     CourierLocationIn,
     CourierMeOut,
     CourierRouteOut,
+    CourierStatsOut,
     RouteDayOut,
     TransportUpsertIn,
 )
@@ -75,6 +76,15 @@ async def list_route_days(
     user: CurrentUserDep, session: SessionDep
 ) -> list[RouteDayOut]:
     return await CourierService.list_route_days(session, user.id)
+
+
+@router.get("/me/stats", response_model=CourierStatsOut)
+async def get_stats(
+    user: CurrentUserDep,
+    session: SessionDep,
+    period: Literal["last_month", "all"] = "last_month",
+) -> CourierStatsOut:
+    return await CourierService.get_stats(session, user.id, period=period)
 
 
 @router.get("/orders/mine", response_model=list[OrderOut])
