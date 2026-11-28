@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MapContainer,
   Marker,
+  Pane,
   Polyline,
   Popup,
   TileLayer,
@@ -247,6 +248,7 @@ export function CourierRouteMap({
           <Marker
             position={[courierLocation.lat, courierLocation.lon]}
             icon={courierIcon()}
+            zIndexOffset={1100}
           >
             <Popup>Ви тут</Popup>
           </Marker>
@@ -266,14 +268,13 @@ export function CourierRouteMap({
               lat += R * Math.cos(angle);
               lon += R * Math.sin(angle);
             }
+            const isActiveStop = i === 0;
             return (
               <Marker
                 key={`${p.order_id}-${p.type}-${i}`}
                 position={[lat, lon]}
-                icon={numberedIcon(
-                  i + 1,
-                  p.type === "pickup" ? "#16a34a" : "#dc2626",
-                )}
+                icon={numberedIcon(i + 1, isActiveStop ? "#16a34a" : "#2563eb")}
+                zIndexOffset={isActiveStop ? 1000 : 0}
               >
                 <Popup>
                   <div className="text-sm leading-tight">
@@ -301,31 +302,42 @@ export function CourierRouteMap({
           });
         })()}
         {segments.map((seg, i) => {
-          const isActiveLeg = i === 0;
-          const path =
-            isActiveLeg && courierLocation
-              ? sliceAhead(seg.path, [
-                  courierLocation.lat,
-                  courierLocation.lon,
-                ])
-              : seg.path;
+          const isActiveLeg = Boolean(startLocation) && i === 0;
+          if (isActiveLeg) return null;
           return (
             <Polyline
-              key={i}
-              positions={path}
+              key={`leg-${i}`}
+              positions={seg.path}
               pathOptions={{
-                color: seg.fallback
-                  ? "#94a3b8"
-                  : isActiveLeg
-                    ? "#16a34a"
-                    : "#2563eb",
-                weight: isActiveLeg ? 5 : 4,
+                color: seg.fallback ? "#94a3b8" : "#2563eb",
+                weight: 4,
                 opacity: 0.85,
                 dashArray: seg.fallback ? "8 6" : undefined,
               }}
             />
           );
         })}
+        {startLocation && segments[0] && (
+          <Pane name="active-leg" style={{ zIndex: 450 }}>
+            <Polyline
+              key="leg-active"
+              positions={
+                courierLocation
+                  ? sliceAhead(segments[0].path, [
+                      courierLocation.lat,
+                      courierLocation.lon,
+                    ])
+                  : segments[0].path
+              }
+              pathOptions={{
+                color: "#16a34a",
+                weight: 6,
+                opacity: 0.95,
+                dashArray: segments[0].fallback ? "8 6" : undefined,
+              }}
+            />
+          </Pane>
+        )}
       </MapContainer>
     </div>
   );
