@@ -20,8 +20,10 @@ import argparse
 import asyncio
 import json
 import random
+import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
@@ -365,6 +367,78 @@ async def _try_assign_order(session: AsyncSession, order_id: int) -> int | None:
     return await AssignmentService.try_assign(session, order_id)
 
 
+def _format_duration(seconds: float) -> str:
+    secs = max(0, int(round(seconds)))
+    mins, rem = divmod(secs, 60)
+    return f"{mins}m {rem:02d}s" if mins else f"{rem}s"
+
+
+def _print_progress(
+    label: str,
+    done: int,
+    total: int,
+    assigned: int,
+    started_at: float,
+    is_tty: bool,
+) -> None:
+    if total <= 0:
+        return
+    pct = done * 100.0 / total
+    elapsed = monotonic() - started_at
+    eta_str = ""
+    if 0 < done < total and elapsed > 0:
+        eta_sec = elapsed * (total - done) / done
+        eta_str = f" | ETA ~{_format_duration(eta_sec)}"
+
+    bar_width = 24
+    filled = int(bar_width * done // total)
+    bar = "#" * filled + "-" * (bar_width - filled)
+    line = (
+        f"{label} [{bar}] {done}/{total} ({pct:5.1f}%) "
+        f"| assigned: {assigned} | elapsed: {_format_duration(elapsed)}{eta_str}"
+    )
+    if is_tty:
+        end = "\n" if done >= total else ""
+        print(f"\r{line:<96}", end=end, flush=True)
+    else:
+        print(line, flush=True)
+
+
+async def _assign_target_orders(
+    session: AsyncSession,
+    orders: list[Order],
+    details: list[dict],
+    target_status: OrderStatus,
+    label: str,
+    today_lviv: date,
+    now_utc_val: datetime,
+) -> int:
+    targets = [
+        order
+        for order, det in zip(orders, details, strict=True)
+        if det["target_status"] == target_status
+    ]
+    total = len(targets)
+    if total == 0:
+        return 0
+
+    is_tty = sys.stdout.isatty()
+    step = 1 if is_tty else max(1, min(25, total // 10 or 1))
+    started_at = monotonic()
+    assigned = 0
+
+    _print_progress(label, 0, total, assigned, started_at, is_tty)
+    for idx, order in enumerate(targets, start=1):
+        chosen = await _try_assign_order(session, order.id)
+        if chosen is not None:
+            if target_status == OrderStatus.DELIVERED:
+                await _backdate_to_delivered(session, order, today_lviv, now_utc_val)
+            assigned += 1
+        if idx % step == 0 or idx == total:
+            _print_progress(label, idx, total, assigned, started_at, is_tty)
+    return assigned
+
+
 async def _backdate_to_delivered(
     session: AsyncSession,
     order: Order,
@@ -613,9 +687,14 @@ async def populate(
         f"Loaded seed data: {len(first_names)} first names, "
         f"{len(last_names)} last names, {len(address_records)} address records, "
         f"{len(bike_models)} bike models, {len(scooter_models)} scooter models, "
-        f"{len(car_models)} car models"
+        f"{len(car_models)} car models",
+        flush=True,
     )
 
+    print(
+        f"Creating {n_users} users, {n_addresses} addresses, and {n_orders} orders...",
+        flush=True,
+    )
     password_hash_value = hash_password("password123")
     start_index = await _next_user_index(session)
 
@@ -677,23 +756,27 @@ async def populate(
     now_utc_val = datetime.now(timezone.utc)
     today_lviv = now_utc_val.astimezone(LVIV_TZ).date()
 
-    assigned_via_try_assign = 0
-    for order, det in zip(orders, details, strict=True):
-        if det["target_status"] != OrderStatus.DELIVERED:
-            continue
-        chosen = await _try_assign_order(session, order.id)
-        if chosen is None:
-            continue
-        await _backdate_to_delivered(session, order, today_lviv, now_utc_val)
-        assigned_via_try_assign += 1
-
-    for order, det in zip(orders, details, strict=True):
-        if det["target_status"] != OrderStatus.ASSIGNED:
-            continue
-        chosen = await _try_assign_order(session, order.id)
-        if chosen is not None:
-            assigned_via_try_assign += 1
+    assigned_via_try_assign = await _assign_target_orders(
+        session,
+        orders,
+        details,
+        OrderStatus.DELIVERED,
+        "Distributing DELIVERED",
+        today_lviv,
+        now_utc_val,
+    )
+    assigned_via_try_assign += await _assign_target_orders(
+        session,
+        orders,
+        details,
+        OrderStatus.ASSIGNED,
+        "Distributing ASSIGNED ",
+        today_lviv,
+        now_utc_val,
+    )
     await session.flush()
+
+    print("Generating payments, reviews, and committing transaction...", flush=True)
 
     route_stops_count = await session.scalar(
         select(func.count()).select_from(CourierRouteStop)
